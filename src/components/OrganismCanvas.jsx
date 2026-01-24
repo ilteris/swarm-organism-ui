@@ -137,7 +137,7 @@ export function OrganismCanvas({ stateUrl }) {
                         fy1 += (dy / dist) * force;
                     }
 
-                    // Attraction to Links (Springs)
+                    // Attraction to Links (Springs) - use link.strength from Spanner
                     currentLinks.forEach(link => {
                         if (link.source !== n1.id && link.target !== n1.id) return;
                         const otherId = link.source === n1.id ? link.target : link.source;
@@ -147,8 +147,9 @@ export function OrganismCanvas({ stateUrl }) {
                         const dx = other.x - n1.x;
                         const dy = other.y - n1.y;
                         const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-                        const strength = 0.003;
-                        const targetDist = 350;  // Much larger target distance
+                        // Use link strength from Spanner (causal=0.8, produced=0.5)
+                        const strength = (link.strength || 0.5) * 0.01;
+                        const targetDist = link.type === 'causal' ? 280 : 350;
                         const force = (dist - targetDist) * strength;
 
                         fx1 += (dx / dist) * force;
@@ -161,13 +162,15 @@ export function OrganismCanvas({ stateUrl }) {
                     fx1 += (centerX - n1.x) * 0.001;
                     fy1 += (centerY - n1.y) * 0.001;
 
-                    // Apply forces to velocity
+                    // Apply forces to velocity (mass affects acceleration)
                     n1.vx = (n1.vx || 0) + fx1 / mass1;
                     n1.vy = (n1.vy || 0) + fy1 / mass1;
 
-                    // Strong damping for stability
-                    n1.vx *= 0.85;
-                    n1.vy *= 0.85;
+                    // Use node.damping from Spanner (confidence score)
+                    // High confidence = 0.95 (stable), Low confidence = 0.7 (jittery)
+                    const nodeDamping = n1.damping || 0.9;
+                    n1.vx *= nodeDamping;
+                    n1.vy *= nodeDamping;
 
                     // Lower max velocity for smooth motion
                     const maxVel = 8;
@@ -283,6 +286,10 @@ export function OrganismCanvas({ stateUrl }) {
                     const source = renderNodes.find(n => n.id === link.source);
                     const target = renderNodes.find(n => n.id === link.target);
                     if (!source || !target) return null;
+
+                    const isCausal = link.type === 'causal';
+                    const strokeWidth = isCausal ? 2 + (link.strength || 0.5) : 1;
+
                     return (
                         <line
                             key={link.id}
@@ -291,45 +298,61 @@ export function OrganismCanvas({ stateUrl }) {
                             y1={source.y}
                             x2={target.x}
                             y2={target.y}
-                            stroke={link.type === 'causal' ? '#3b82f6' : '#ffffff'}
-                            strokeWidth={link.type === 'causal' ? 2 : 1}
-                            strokeOpacity={0.2}
+                            stroke={isCausal ? '#3b82f6' : '#9333ea'}
+                            strokeWidth={strokeWidth}
+                            strokeOpacity={isCausal ? 0.4 : 0.25}
+                            strokeDasharray={isCausal ? 'none' : '4,4'}
                         />
                     );
                 })}
             </svg>
 
-            {renderNodes.map(node => (
-                <div
-                    key={node.id}
-                    ref={el => { if (el) nodeElementsRef.current[node.id] = el; }}
-                    className="absolute cursor-grab active:cursor-grabbing select-none hover:scale-105 hover:border-blue-400 transition-transform"
-                    style={{
-                        left: node.x,
-                        top: node.y,
-                        width: 140,
-                        transform: 'translate(-50%, -50%)',
-                        padding: '12px',
-                        backgroundColor: node.type === 'decision' ? '#111' : '#1a1a1a',
-                        border: `1px solid ${node.type === 'decision' ? '#3b82f6' : '#333'}`,
-                        borderRadius: '8px',
-                        boxShadow: '0 4px 20px rgba(0,0,0,0.8)',
-                    }}
-                    onMouseDown={(e) => handleNodeMouseDown(node.id, e)}
-                >
-                    <div className="text-[9px] uppercase font-bold text-blue-500 mb-1 opacity-80">
-                        {node.type}
-                    </div>
-                    <div className="text-[11px] font-medium text-gray-200 leading-snug break-words">
-                        {node.label}
-                    </div>
-                    {node.metadata?.role && (
-                        <div className="mt-2 pt-2 border-t border-white/5 text-[9px] text-gray-500 font-mono">
-                            {node.metadata.role}
+            {renderNodes.map(node => {
+                const isDecision = node.type === 'decision';
+                const isApproved = node.metadata?.status === 'approved';
+
+                return (
+                    <div
+                        key={node.id}
+                        ref={el => { if (el) nodeElementsRef.current[node.id] = el; }}
+                        className="absolute cursor-grab active:cursor-grabbing select-none hover:scale-105 transition-transform"
+                        style={{
+                            left: node.x,
+                            top: node.y,
+                            width: isDecision ? 160 : 120,
+                            transform: 'translate(-50%, -50%)',
+                            padding: isDecision ? '14px' : '10px',
+                            backgroundColor: isDecision ? '#0a0a0f' : '#0f0a14',
+                            border: `1px solid ${isDecision ? (isApproved ? '#3b82f6' : '#f59e0b') : '#6b21a8'}`,
+                            borderRadius: isDecision ? '10px' : '6px',
+                            boxShadow: isDecision
+                                ? `0 4px 20px rgba(59, 130, 246, ${isApproved ? 0.2 : 0.1}), 0 0 ${isApproved ? '15px' : '8px'} rgba(59, 130, 246, ${isApproved ? 0.15 : 0.05})`
+                                : '0 4px 15px rgba(107, 33, 168, 0.15)',
+                        }}
+                        onMouseDown={(e) => handleNodeMouseDown(node.id, e)}
+                    >
+                        <div className={`text-[9px] uppercase font-bold mb-1 opacity-80 ${isDecision ? 'text-blue-500' : 'text-purple-400'}`}>
+                            {node.type}
+                            {isDecision && !isApproved && (
+                                <span className="ml-2 text-amber-500">● pending</span>
+                            )}
                         </div>
-                    )}
-                </div>
-            ))}
+                        <div className={`text-[11px] font-medium leading-snug break-words ${isDecision ? 'text-gray-200' : 'text-purple-200'}`}>
+                            {node.label}
+                        </div>
+                        {node.metadata?.role && (
+                            <div className="mt-2 pt-2 border-t border-white/5 text-[9px] text-gray-500 font-mono">
+                                🤖 {node.metadata.role}
+                            </div>
+                        )}
+                        {node.metadata?.path && (
+                            <div className="mt-2 pt-2 border-t border-white/5 text-[9px] text-purple-500/70 font-mono truncate">
+                                📄 {node.metadata.path}
+                            </div>
+                        )}
+                    </div>
+                );
+            })}
         </div>
     );
 }
