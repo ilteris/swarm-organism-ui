@@ -1,0 +1,14 @@
+{
+  "id": "lore_spanner_polishing",
+  "project": "swarm-organism-ui",
+  "status": "todo",
+  "title": "LoreSpanner High-Fidelity Refinement",
+  "description": "Remaining steps to achieve full parity with the Spanner visual paradigm and SwarmOS functional requirements.",
+  "subtasks": [
+    { "id": "refine_1", "title": "Implement Orbital 'Fork' (Drag-to-Spawn) logic", "status": "todo" },
+    { "id": "refine_2", "title": "Add physical 'Ripple' effect on mission telemetry", "status": "todo" },
+    { "id": "refine_3", "title": "Dynamic Iconography based on Agent Role (Search, Code, etc.)", "status": "todo" },
+    { "id": "refine_4", "title": "Provisioning state visual (Ghost/Dashed nodes during boot)", "status": "todo" },
+    { "id": "refine_5", "title": "Haptic Audio integration for orbital collisions", "status": "todo" }
+  ]
+}

@@ -1,70 +1,127 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { PanelSoundEffects } from '../utils/SoundEffects';
+import { NodeInspector } from './NodeInspector';
 
 export function OrganismCanvas({ stateUrl }) {
     const [nodes, setNodes] = useState([]);
     const [links, setLinks] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [selectedNodeId, setSelectedNodeId] = useState(null);
     const canvasRef = useRef(null);
     const soundRef = useRef(null);
     const linksRef = useRef([]);
 
     // Initial Fetch - with guard against StrictMode double-fetch
     const fetchedRef = useRef(false);
+    // Unified Fetch & Merge Logic
+    const fetchData = async (isUpdate = false) => {
+        try {
+            if (!isUpdate) console.log("Fetching initial state from:", stateUrl);
+            const response = await fetch(stateUrl);
+            if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+            const data = await response.json();
+
+            // Initialize or Merge nodes
+            const centerX = window.innerWidth / 2;
+            const centerY = window.innerHeight / 2;
+
+            const existingNodes = nodesRef.current;
+            const updatedNodes = data.nodes.map((newNode, index) => {
+                const existing = existingNodes.find(n => n.id === newNode.id);
+                if (existing) {
+                    // Update metadata but keep physical properties
+                    return { ...newNode, ...existing };
+                }
+
+                // New Node: Position either randomly or in circle if initial
+                let x, y;
+                if (isUpdate) {
+                    x = centerX + (Math.random() - 0.5) * 200;
+                    y = centerY + (Math.random() - 0.5) * 200;
+                } else {
+                    const angle = (index / data.nodes.length) * Math.PI * 2;
+                    const radius = 200 * (0.5 + Math.random() * 0.5);
+                    x = centerX + Math.cos(angle) * radius;
+                    y = centerY + Math.sin(angle) * radius;
+                }
+
+                return {
+                    ...newNode,
+                    x, y, vx: 0, vy: 0,
+                    mass: newNode.mass || 1.0,
+                    damping: newNode.damping || 0.92
+                };
+            });
+
+            nodesRef.current = updatedNodes;
+            setNodes(updatedNodes);
+            setLinks(data.links || []);
+            setLoading(false);
+        } catch (err) {
+            console.error("Failed to fetch Organism state:", err);
+            setError(err.message);
+            setLoading(false);
+        }
+    };
+
     useEffect(() => {
         if (fetchedRef.current) return;
         fetchedRef.current = true;
-
-        const fetchData = async () => {
-            try {
-                console.log("Fetching state from:", stateUrl);
-                const response = await fetch(stateUrl);
-                if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-                const data = await response.json();
-                console.log("Received data:", data);
-
-                // Initialize nodes with positions spread around center
-                const centerX = window.innerWidth / 2;
-                const centerY = window.innerHeight / 2;
-                const spread = 200;
-
-                const initializedNodes = data.nodes.map((node, index) => {
-                    const angle = (index / data.nodes.length) * Math.PI * 2;
-                    const radius = spread * (0.5 + Math.random() * 0.5);
-                    const x = centerX + Math.cos(angle) * radius;
-                    const y = centerY + Math.sin(angle) * radius;
-                    console.log(`Node ${node.id} initial position:`, { x, y });
-                    return {
-                        ...node,
-                        x,
-                        y,
-                        vx: 0,
-                        vy: 0,
-                        mass: node.mass || 1.0,
-                        damping: node.damping || 0.92
-                    };
-                });
-
-                console.log("Setting nodes:", initializedNodes.length);
-                setNodes(initializedNodes);
-                setLinks(data.links || []);
-                setLoading(false);
-            } catch (err) {
-                console.error("Failed to fetch Organism state:", err);
-                setError(err.message);
-                setLoading(false);
-            }
-        };
-
         fetchData();
+
         try {
             soundRef.current = new PanelSoundEffects();
             if (soundRef.current.initialize) soundRef.current.initialize();
         } catch (e) {
             console.warn("Sound initialization failed:", e);
         }
+    }, [stateUrl]);
+
+    // Live Telemetry via SSE
+    useEffect(() => {
+        const telemetryUrl = stateUrl.replace('/api/organism/state', '/api/telemetry/stream');
+        console.log("Connecting to SSE Telemetry:", telemetryUrl);
+
+        const eventSource = new EventSource(telemetryUrl);
+
+        eventSource.addEventListener('activity', (e) => {
+            const data = JSON.parse(e.data);
+            console.log("SSE Activity:", data.type);
+            // Throttle re-fetch to allow Spanner consistency
+            setTimeout(() => fetchData(true), 800);
+        });
+
+        eventSource.addEventListener('physics_impact', (e) => {
+            const pulse = JSON.parse(e.data);
+            console.log("SSE Physics Impact:", pulse.node_id);
+
+            const node = nodesRef.current.find(n => n.id === pulse.node_id);
+            if (node) {
+                const angle = Math.random() * Math.PI * 2;
+                const force = (pulse.intensity || 0.5) * 25;
+                node.vx += Math.cos(angle) * force;
+                node.vy += Math.sin(angle) * force;
+
+                // Visual Pulse Trigger
+                const nodeEl = nodeElementsRef.current[node.id];
+                if (nodeEl) {
+                    nodeEl.classList.add('pulse-active');
+                    setTimeout(() => nodeEl.classList.remove('pulse-active'), 1000);
+                }
+            }
+
+            if (soundRef.current?.playRandomized) {
+                soundRef.current.playRandomized(pulse.intensity * 0.08, pulse.sound_pitch);
+            }
+        });
+
+        eventSource.onerror = (err) => {
+            console.warn("SSE Connection lost, retrying...", err);
+        };
+
+        return () => eventSource.close();
     }, [stateUrl]);
 
     useEffect(() => {
@@ -244,6 +301,7 @@ export function OrganismCanvas({ stateUrl }) {
 
     // Use physics nodes for rendering
     const renderNodes = nodesRef.current.length > 0 ? nodesRef.current : nodes;
+    const selectedNode = renderNodes.find(n => n.id === selectedNodeId);
 
     // Drag handlers
     const handleMouseMove = (e) => {
@@ -268,8 +326,68 @@ export function OrganismCanvas({ stateUrl }) {
     const handleNodeMouseDown = (nodeId, e) => {
         e.preventDefault();
         draggedNodeRef.current = nodeId;
+        setSelectedNodeId(nodeId); // Select node on click/drag
         if (soundRef.current?.playRandomized) {
             soundRef.current.playRandomized(0.05, 1.2);
+        }
+    };
+
+    const handleFork = (parentNode) => {
+        if (!parentNode) return;
+        console.log("Forking simulation from node:", parentNode.id);
+
+        const ghostCount = 2 + Math.floor(Math.random() * 2);
+        const newGhostNodes = [];
+        const newGhostLinks = [];
+        const parentId = parentNode.id;
+
+        for (let i = 0; i < ghostCount; i++) {
+            const ghostId = `ghost_${Math.random().toString(36).substr(2, 9)}`;
+            const angle = (Math.PI * 2 * i) / ghostCount + (Math.random() * 0.5);
+            const dist = 150 + Math.random() * 50;
+
+            const newNode = {
+                id: ghostId,
+                type: 'decision',
+                label: `SIMULATED: Potential causal trajectory #${i + 1}`,
+                mass: 0.6,
+                damping: 0.8,
+                isGhost: true,
+                x: parentNode.x + Math.cos(angle) * dist,
+                y: parentNode.y + Math.sin(angle) * dist,
+                vx: Math.cos(angle) * 2,
+                vy: Math.sin(angle) * 2,
+                metadata: {
+                    status: 'pending',
+                    role: 'Simulation',
+                    timestamp: new Date().toISOString(),
+                    isGhost: true
+                }
+            };
+
+            const newLink = {
+                id: `link_${parentId}_${ghostId}`,
+                source: parentId,
+                target: ghostId,
+                type: 'causal',
+                isGhost: true,
+                strength: 0.02
+            };
+
+            newGhostNodes.push(newNode);
+            newGhostLinks.push(newLink);
+        }
+
+        // Add to persistence refs
+        nodesRef.current = [...nodesRef.current, ...newGhostNodes];
+        linksRef.current = [...linksRef.current, ...newGhostLinks];
+
+        // Trigger React updates for rendering
+        setNodes(nodesRef.current);
+        setLinks(linksRef.current);
+
+        if (soundRef.current?.play) {
+            soundRef.current.play(0.15); // Simulation start sound
         }
     };
 
@@ -281,6 +399,23 @@ export function OrganismCanvas({ stateUrl }) {
             onMouseUp={handleMouseUp}
             onMouseLeave={handleMouseUp}
         >
+            <style>{`
+                @keyframes shimmer {
+                    0% { opacity: 0.2; filter: brightness(1); }
+                    50% { opacity: 0.5; filter: brightness(1.4) blur(0.5px); }
+                    100% { opacity: 0.2; filter: brightness(1); }
+                }
+                .ghost-node {
+                    animation: shimmer 4s ease-in-out infinite;
+                }
+                .pulse-active {
+                    scale: 1.15;
+                    filter: brightness(1.5);
+                    border-width: 2px !important;
+                    z-index: 50;
+                }
+            `}</style>
+
             <svg className="absolute inset-0 w-full h-full pointer-events-none">
                 {links.map(link => {
                     const source = renderNodes.find(n => n.id === link.source);
@@ -288,6 +423,7 @@ export function OrganismCanvas({ stateUrl }) {
                     if (!source || !target) return null;
 
                     const isCausal = link.type === 'causal';
+                    const isGhost = link.isGhost;
                     const strokeWidth = isCausal ? 2 + (link.strength || 0.5) : 1;
 
                     return (
@@ -299,9 +435,9 @@ export function OrganismCanvas({ stateUrl }) {
                             x2={target.x}
                             y2={target.y}
                             stroke={isCausal ? '#3b82f6' : '#9333ea'}
-                            strokeWidth={strokeWidth}
-                            strokeOpacity={isCausal ? 0.4 : 0.25}
-                            strokeDasharray={isCausal ? 'none' : '4,4'}
+                            strokeWidth={isGhost ? 1 : strokeWidth}
+                            strokeOpacity={isGhost ? 0.1 : (isCausal ? 0.4 : 0.25)}
+                            strokeDasharray={(isCausal && !isGhost) ? 'none' : '4,4'}
                         />
                     );
                 })}
@@ -310,12 +446,13 @@ export function OrganismCanvas({ stateUrl }) {
             {renderNodes.map(node => {
                 const isDecision = node.type === 'decision';
                 const isApproved = node.metadata?.status === 'approved';
+                const isGhost = node.isGhost;
 
                 return (
                     <div
                         key={node.id}
                         ref={el => { if (el) nodeElementsRef.current[node.id] = el; }}
-                        className="absolute cursor-grab active:cursor-grabbing select-none hover:scale-105 transition-transform"
+                        className={`absolute cursor-grab active:cursor-grabbing select-none hover:scale-105 transition-all duration-300 ${isGhost ? 'ghost-node' : ''}`}
                         style={{
                             left: node.x,
                             top: node.y,
@@ -323,11 +460,17 @@ export function OrganismCanvas({ stateUrl }) {
                             transform: 'translate(-50%, -50%)',
                             padding: isDecision ? '14px' : '10px',
                             backgroundColor: isDecision ? '#0a0a0f' : '#0f0a14',
-                            border: `1px solid ${isDecision ? (isApproved ? '#3b82f6' : '#f59e0b') : '#6b21a8'}`,
+                            opacity: isGhost ? 0.4 : 1,
+                            border: `1px solid ${selectedNodeId === node.id ? '#3b82f6' : (isDecision ? (isApproved ? '#3b82f6' : '#f59e0b') : '#6b21a8')}`,
+                            borderStyle: isGhost ? 'dashed' : 'solid',
+                            borderWidth: (selectedNodeId === node.id || isGhost) ? '2px' : '1px',
                             borderRadius: isDecision ? '10px' : '6px',
-                            boxShadow: isDecision
-                                ? `0 4px 20px rgba(59, 130, 246, ${isApproved ? 0.2 : 0.1}), 0 0 ${isApproved ? '15px' : '8px'} rgba(59, 130, 246, ${isApproved ? 0.15 : 0.05})`
-                                : '0 4px 15px rgba(107, 33, 168, 0.15)',
+                            boxShadow: selectedNodeId === node.id
+                                ? `0 0 30px rgba(59, 130, 246, 0.4), 0 0 10px rgba(59, 130, 246, 0.2)`
+                                : isDecision
+                                    ? `0 4px 20px rgba(59, 130, 246, ${isApproved ? 0.2 : 0.1}), 0 0 ${isApproved ? '15px' : '8px'} rgba(59, 130, 246, ${isApproved ? 0.15 : 0.05})`
+                                    : '0 4px 15px rgba(107, 33, 168, 0.15)',
+                            zIndex: selectedNodeId === node.id ? 50 : 1
                         }}
                         onMouseDown={(e) => handleNodeMouseDown(node.id, e)}
                     >
@@ -353,6 +496,12 @@ export function OrganismCanvas({ stateUrl }) {
                     </div>
                 );
             })}
+
+            <NodeInspector
+                node={selectedNode}
+                onClose={() => setSelectedNodeId(null)}
+                onFork={handleFork}
+            />
         </div>
     );
 }

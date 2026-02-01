@@ -1,0 +1,13 @@
+{
+  "id": "lore_spanner_mission_spawning",
+  "project": "swarm-organism-ui",
+  "status": "in_progress",
+  "title": "Implement Mission Spawning for LoreSpanner",
+  "description": "Enable mission spawning by interacting with the orbital spanners in the LoreSpanner view.",
+  "subtasks": [
+    { "id": "spawn_1", "title": "Implement Mission Configuration Overlay", "status": "completed" },
+    { "id": "spawn_2", "title": "Wire 'Spawn' button to /api/swarm/command", "status": "completed" },
+    { "id": "spawn_3", "title": "Implement orbital 'Fork' action (drag-to-spawn)", "status": "todo" },
+    { "id": "spawn_4", "title": "Visual feedback for mission provisioning", "status": "todo" }
+  ]
+}
